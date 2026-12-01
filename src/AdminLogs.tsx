@@ -10,9 +10,15 @@ import { ActivityLog } from './types';
 
 interface AdminLogsProps {
   logs: ActivityLog[];
+  isSyncing?: boolean;
+  onSyncNow?: () => void;
 }
 
-export const AdminLogs: React.FC<AdminLogsProps> = ({ logs }) => {
+export const AdminLogs: React.FC<AdminLogsProps> = ({
+  logs,
+  isSyncing = false,
+  onSyncNow,
+}) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 12;
@@ -33,22 +39,35 @@ export const AdminLogs: React.FC<AdminLogsProps> = ({ logs }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#F5F1E8]">
           Log Aktivitas
         </h1>
 
-        <div className="w-full sm:w-64">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            placeholder="Cari log..."
-            className="w-full h-10 px-3 rounded-lg bg-[#1A1A22] text-[#F5F1E8] border border-[#34343F] focus:border-[#E8B04A] focus:outline-none text-sm"
-          />
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="flex-1 sm:w-64">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Cari log..."
+              className="w-full h-10 px-3 rounded-lg bg-[#1A1A22] text-[#F5F1E8] border border-[#34343F] focus:border-[#E8B04A] focus:outline-none text-sm"
+            />
+          </div>
+
+          {onSyncNow ? (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
+            >
+              {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
+            </button>
+          ) : null}
         </div>
       </div>
 

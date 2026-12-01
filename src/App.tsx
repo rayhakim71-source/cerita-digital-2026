@@ -14,7 +14,12 @@ import {
   fetchLiveGoogleSheetStories,
   mergeRemoteStoriesWithLocal,
 } from './storyData';
-import { getStoredCMS, saveStoredCMS, mergeRemoteCMSWithLocal } from './cmsData';
+import {
+  getStoredCMS,
+  saveStoredCMS,
+  mergeRemoteCMSWithLocal,
+  fetchLiveGoogleSheetCMS,
+} from './cmsData';
 import { getCurrentSession, clearSession, refreshActivity } from './authData';
 import { getStoredLogs, addActivityLog } from './activityLogs';
 import {
@@ -123,7 +128,12 @@ export default function App() {
     const syncCfg = initCms.sinkronisasi;
 
     const loadInitialRemoteData = async () => {
-      if (syncCfg?.urlWebApp?.trim() && navigator.onLine) {
+      if (!navigator.onLine) {
+        refreshPendingState();
+        return;
+      }
+
+      if (syncCfg?.urlWebApp?.trim()) {
         const isAdminFetch = initRole !== 'publik' && Boolean(syncCfg.token?.trim());
         const [remoteStories, remoteCms, remoteLogs] = await Promise.all([
           fetchStoriesFromAppsScript(
@@ -134,9 +144,14 @@ export default function App() {
           isAdminFetch ? fetchLogsViaAppsScript(syncCfg.urlWebApp, syncCfg.token) : Promise.resolve(null),
         ]);
 
-        if (remoteCms && !hasPendingCMSSync()) {
+        if (remoteCms && Object.keys(remoteCms).length > 0 && !hasPendingCMSSync()) {
           const mergedCms = mergeRemoteCMSWithLocal(initCms, remoteCms);
           setCms(mergedCms);
+        } else if (!hasPendingCMSSync()) {
+          const sheetCms = await fetchLiveGoogleSheetCMS(syncCfg.idSpreadsheet);
+          if (sheetCms) {
+            setCms(mergeRemoteCMSWithLocal(initCms, sheetCms));
+          }
         }
 
         if (remoteStories && remoteStories.length > 0) {
@@ -153,7 +168,33 @@ export default function App() {
           setLogs(remoteLogs);
         }
       } else {
-        const liveStories = await fetchLiveGoogleSheetStories(syncCfg?.idSpreadsheet);
+        // Cross-device read from Google Sheet CSV (both KaryaSiswa and PengaturanCMS)
+        const [liveStories, sheetCms] = await Promise.all([
+          fetchLiveGoogleSheetStories(syncCfg?.idSpreadsheet),
+          fetchLiveGoogleSheetCMS(syncCfg?.idSpreadsheet),
+        ]);
+
+        if (sheetCms && !hasPendingCMSSync()) {
+          const mergedCms = mergeRemoteCMSWithLocal(initCms, sheetCms);
+          setCms(mergedCms);
+
+          // If PengaturanCMS revealed publicWebAppUrl and we didn't have it, fetch real-time CMS/stories
+          if (mergedCms.sinkronisasi.urlWebApp?.trim()) {
+            const [rtStories, rtCms] = await Promise.all([
+              fetchStoriesFromAppsScript(mergedCms.sinkronisasi.urlWebApp),
+              fetchCMSFromAppsScript(mergedCms.sinkronisasi.urlWebApp),
+            ]);
+            if (rtCms && Object.keys(rtCms).length > 0 && !hasPendingCMSSync()) {
+              setCms(mergeRemoteCMSWithLocal(mergedCms, rtCms));
+            }
+            if (rtStories && rtStories.length > 0) {
+              setStories(mergeRemoteStoriesWithLocal(rtStories, getStoredStories(), false));
+              refreshPendingState();
+              return;
+            }
+          }
+        }
+
         if (liveStories && liveStories.length > 0) {
           setStories(liveStories);
         }
@@ -212,6 +253,310 @@ export default function App() {
     refreshActivity();
   }, []);
 
+  const reportServerError = useCallback(
+    (err?: string) => {
+      if (err === 'Invalid token') {
+        showToast('Token salah', 'error');
+      } else {
+        showToast('Gagal simpan ke server', 'error');
+      }
+    },
+    [showToast]
+  );
+
+  const handlePushAllStories = useCallback(
+    async (overrideSync?: CMSSettings['sinkronisasi']) => {
+      if (isSyncing) return;
+      const activeCms = overrideSync ? { ...cms, sinkronisasi: overrideSync } : cms;
+      const syncCfg = activeCms.sinkronisasi;
+
+      if (!navigator.onLine) {
+        showToast('Sedang offline', 'error');
+        return;
+      }
+      if (!isSyncConfigured(syncCfg)) {
+        showToast('Belum terhubung', 'error');
+        return;
+      }
+
+      setIsSyncing(true);
+      try {
+        const allLocalStories = getStoredStories();
+        const res = await pushBatchStoriesToAppsScript(
+          syncCfg.urlWebApp,
+          syncCfg.token,
+          allLocalStories
+        );
+        if (res.ok) {
+          clearPendingStoryIds();
+          refreshPendingState();
+          stampLastSynced(activeCms);
+          showToast('Berhasil disimpan');
+        } else {
+          reportServerError(res.error);
+        }
+      } catch {
+        showToast('Gagal simpan ke server', 'error');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [cms, isSyncing, refreshPendingState, reportServerError, showToast, stampLastSynced]
+  );
+
+  const handlePullStoriesFromRemote = useCallback(
+    async (overrideSync?: CMSSettings['sinkronisasi']) => {
+      if (isSyncing) return;
+      const activeCms = overrideSync ? { ...cms, sinkronisasi: overrideSync } : cms;
+      const syncCfg = activeCms.sinkronisasi;
+
+      if (!navigator.onLine) {
+        showToast('Sedang offline', 'error');
+        return;
+      }
+
+      setIsSyncing(true);
+      try {
+        if (syncCfg.urlWebApp?.trim()) {
+          const isAdminFetch = Boolean(syncCfg.token?.trim());
+          const remoteStories = await fetchStoriesFromAppsScript(
+            syncCfg.urlWebApp,
+            isAdminFetch ? syncCfg.token : undefined
+          );
+          if (remoteStories) {
+            clearPendingStoryIds();
+            saveStoredStories(remoteStories);
+            setStories(remoteStories);
+            refreshPendingState();
+            stampLastSynced(activeCms);
+            showToast('Berhasil diambil');
+          } else {
+            showToast('Gagal ambil data', 'error');
+          }
+        } else {
+          const liveStories = await fetchLiveGoogleSheetStories(syncCfg.idSpreadsheet);
+          if (liveStories && liveStories.length > 0) {
+            setStories(liveStories);
+          }
+          refreshPendingState();
+          stampLastSynced(activeCms);
+          showToast('Berhasil diambil');
+        }
+      } catch {
+        showToast('Gagal ambil data', 'error');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [cms, isSyncing, refreshPendingState, showToast, stampLastSynced]
+  );
+
+  const handlePushAllCMS = useCallback(
+    async (overrideSync?: CMSSettings['sinkronisasi']) => {
+      if (isSyncing) return;
+      const activeCms = overrideSync ? { ...cms, sinkronisasi: overrideSync } : cms;
+      const syncCfg = activeCms.sinkronisasi;
+
+      if (!navigator.onLine) {
+        showToast('Sedang offline', 'error');
+        return;
+      }
+      if (!isSyncConfigured(syncCfg)) {
+        showToast('Belum terhubung', 'error');
+        return;
+      }
+
+      setIsSyncing(true);
+      try {
+        const { sinkronisasi: _omit, ...cmsSections } = activeCms;
+        const res = await saveCMSToAppsScript(
+          syncCfg.urlWebApp,
+          syncCfg.token,
+          'all',
+          cmsSections,
+          syncCfg.urlWebApp
+        );
+        if (res.ok) {
+          setPendingCMSSync(false);
+          refreshPendingState();
+          stampLastSynced(activeCms);
+          showToast('Berhasil disimpan');
+        } else {
+          reportServerError(res.error);
+        }
+      } catch {
+        showToast('Gagal simpan ke server', 'error');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [cms, isSyncing, refreshPendingState, reportServerError, showToast, stampLastSynced]
+  );
+
+  const handlePullAllCMS = useCallback(
+    async (overrideSync?: CMSSettings['sinkronisasi']) => {
+      if (isSyncing) return;
+      const activeCms = overrideSync ? { ...cms, sinkronisasi: overrideSync } : cms;
+      const syncCfg = activeCms.sinkronisasi;
+
+      if (!navigator.onLine) {
+        showToast('Sedang offline', 'error');
+        return;
+      }
+
+      setIsSyncing(true);
+      try {
+        const remoteCms = syncCfg.urlWebApp?.trim()
+          ? (await fetchCMSFromAppsScript(syncCfg.urlWebApp)) ||
+            (await fetchLiveGoogleSheetCMS(syncCfg.idSpreadsheet))
+          : await fetchLiveGoogleSheetCMS(syncCfg.idSpreadsheet);
+
+        if (remoteCms && Object.keys(remoteCms).length > 0) {
+          const merged = mergeRemoteCMSWithLocal(activeCms, remoteCms);
+          setPendingCMSSync(false);
+          refreshPendingState();
+          stampLastSynced(merged);
+          showToast('Berhasil diambil');
+        } else {
+          showToast('Belum ada data CMS', 'error');
+        }
+      } catch {
+        showToast('Gagal ambil data', 'error');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [cms, isSyncing, refreshPendingState, showToast, stampLastSynced]
+  );
+
+  const handlePushAllToRemote = useCallback(
+    async (overrideSync?: CMSSettings['sinkronisasi']) => {
+      if (isSyncing) return;
+      const activeCms = overrideSync ? { ...cms, sinkronisasi: overrideSync } : cms;
+      const syncCfg = activeCms.sinkronisasi;
+
+      if (!navigator.onLine) {
+        showToast('Sedang offline', 'error');
+        return;
+      }
+      if (!isSyncConfigured(syncCfg)) {
+        showToast('Belum terhubung', 'error');
+        return;
+      }
+
+      setIsSyncing(true);
+      try {
+        const allLocalStories = getStoredStories();
+        const storiesRes = await pushBatchStoriesToAppsScript(
+          syncCfg.urlWebApp,
+          syncCfg.token,
+          allLocalStories
+        );
+        if (storiesRes.ok) {
+          clearPendingStoryIds();
+        }
+
+        const { sinkronisasi: _omit, ...cmsSections } = activeCms;
+        const cmsRes = await saveCMSToAppsScript(
+          syncCfg.urlWebApp,
+          syncCfg.token,
+          'all',
+          cmsSections,
+          syncCfg.urlWebApp
+        );
+        if (cmsRes.ok) {
+          setPendingCMSSync(false);
+        }
+
+        refreshPendingState();
+        if (storiesRes.ok && cmsRes.ok) {
+          stampLastSynced(activeCms);
+          showToast('Berhasil disimpan');
+        } else {
+          reportServerError(storiesRes.error || cmsRes.error);
+        }
+      } catch {
+        showToast('Gagal simpan ke server', 'error');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [cms, isSyncing, refreshPendingState, reportServerError, showToast, stampLastSynced]
+  );
+
+  const handlePullAllFromRemote = useCallback(
+    async (overrideSync?: CMSSettings['sinkronisasi']) => {
+      if (isSyncing) return;
+      const activeCms = overrideSync ? { ...cms, sinkronisasi: overrideSync } : cms;
+      const syncCfg = activeCms.sinkronisasi;
+
+      if (!navigator.onLine) {
+        showToast('Sedang offline', 'error');
+        return;
+      }
+
+      setIsSyncing(true);
+      try {
+        if (syncCfg.urlWebApp?.trim()) {
+          const isAdminFetch = Boolean(syncCfg.token?.trim());
+          const [remoteStories, remoteCms, remoteLogs] = await Promise.all([
+            fetchStoriesFromAppsScript(
+              syncCfg.urlWebApp,
+              isAdminFetch ? syncCfg.token : undefined
+            ),
+            fetchCMSFromAppsScript(syncCfg.urlWebApp),
+            isAdminFetch ? fetchLogsViaAppsScript(syncCfg.urlWebApp, syncCfg.token) : Promise.resolve(null),
+          ]);
+
+          if (remoteStories) {
+            clearPendingStoryIds();
+            saveStoredStories(remoteStories);
+            setStories(remoteStories);
+          }
+
+          let nextCms = activeCms;
+          if (remoteCms && Object.keys(remoteCms).length > 0) {
+            setPendingCMSSync(false);
+            nextCms = mergeRemoteCMSWithLocal(activeCms, remoteCms);
+          }
+
+          if (remoteLogs && remoteLogs.length > 0) {
+            setLogs(remoteLogs);
+          }
+
+          refreshPendingState();
+          if (remoteStories || (remoteCms && Object.keys(remoteCms).length > 0)) {
+            stampLastSynced(nextCms);
+            showToast('Berhasil diambil');
+          } else {
+            showToast('Gagal ambil data', 'error');
+          }
+        } else {
+          const [liveStories, sheetCms] = await Promise.all([
+            fetchLiveGoogleSheetStories(syncCfg.idSpreadsheet),
+            fetchLiveGoogleSheetCMS(syncCfg.idSpreadsheet),
+          ]);
+          if (liveStories && liveStories.length > 0) {
+            setStories(liveStories);
+          }
+          let nextCms = activeCms;
+          if (sheetCms) {
+            setPendingCMSSync(false);
+            nextCms = mergeRemoteCMSWithLocal(activeCms, sheetCms);
+          }
+          refreshPendingState();
+          stampLastSynced(nextCms);
+          showToast('Berhasil diambil');
+        }
+      } catch {
+        showToast('Gagal ambil data', 'error');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [cms, isSyncing, refreshPendingState, showToast, stampLastSynced]
+  );
+
   const handleSyncNow = useCallback(
     async (overrideSync?: CMSSettings['sinkronisasi']) => {
       if (isSyncing) return;
@@ -235,16 +580,19 @@ export default function App() {
               : currentLocalStories;
 
           let allPushOk = true;
+          let lastError: string | undefined;
+
           if (storiesToPush.length > 0) {
             const pushedStories = await pushBatchStoriesToAppsScript(
               syncCfg.urlWebApp,
               syncCfg.token,
               storiesToPush
             );
-            if (pushedStories) {
+            if (pushedStories.ok) {
               clearPendingStoryIds(storiesToPush.map((s) => s.id));
             } else {
               allPushOk = false;
+              lastError = pushedStories.error;
             }
           }
 
@@ -254,12 +602,14 @@ export default function App() {
               syncCfg.urlWebApp,
               syncCfg.token,
               'all',
-              cmsSections
+              cmsSections,
+              syncCfg.urlWebApp
             );
-            if (pushedCms) {
+            if (pushedCms.ok) {
               setPendingCMSSync(false);
             } else {
               allPushOk = false;
+              lastError = pushedCms.error;
             }
           }
 
@@ -275,7 +625,7 @@ export default function App() {
           }
 
           let updatedCms = activeCms;
-          if (remoteCms && !hasPendingCMSSync()) {
+          if (remoteCms && Object.keys(remoteCms).length > 0 && !hasPendingCMSSync()) {
             updatedCms = mergeRemoteCMSWithLocal(activeCms, remoteCms);
           }
 
@@ -288,12 +638,18 @@ export default function App() {
             stampLastSynced(updatedCms);
             showToast('Berhasil disinkronkan');
           } else {
-            showToast('Gagal sinkron', 'error');
+            reportServerError(lastError);
           }
         } else {
-          const liveStories = await fetchLiveGoogleSheetStories(syncCfg.idSpreadsheet);
+          const [liveStories, sheetCms] = await Promise.all([
+            fetchLiveGoogleSheetStories(syncCfg.idSpreadsheet),
+            fetchLiveGoogleSheetCMS(syncCfg.idSpreadsheet),
+          ]);
           if (liveStories && liveStories.length > 0) {
             setStories(liveStories);
+          }
+          if (sheetCms && !hasPendingCMSSync()) {
+            mergeRemoteCMSWithLocal(activeCms, sheetCms);
           }
           refreshPendingState();
           const remainingPending = getPendingStoryIds().length + (hasPendingCMSSync() ? 1 : 0);
@@ -310,7 +666,7 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [cms, isSyncing, refreshPendingState, showToast, stampLastSynced]
+    [cms, isSyncing, refreshPendingState, reportServerError, showToast, stampLastSynced]
   );
 
   const handleLoginSuccess = async (newRole: UserRole) => {
@@ -345,7 +701,7 @@ export default function App() {
     navigate('#/');
   };
 
-  const handleUpdateStatus = (id: string, newStatus: StoryStatus, note?: string) => {
+  const handleUpdateStatus = async (id: string, newStatus: StoryStatus, note?: string) => {
     const targetStory = stories.find((s) => s.id === id);
     const updated = stories.map((s) => {
       if (s.id === id) {
@@ -367,29 +723,31 @@ export default function App() {
     addActivityLog(peran, actionLabel);
     setLogs(getStoredLogs());
 
-    showToast('Berhasil disimpan');
-
     if (isSyncConfigured(cms.sinkronisasi) && isOnline) {
       const finalNote = note !== undefined ? note : targetStory?.catatanGuru;
-      pushStoryStatusToAppsScript(
+      const res = await pushStoryStatusToAppsScript(
         cms.sinkronisasi.urlWebApp,
         cms.sinkronisasi.token,
         id,
         newStatus,
         finalNote,
         targetStory?.urlYouTube
-      ).then((ok) => {
-        if (ok) {
-          clearPendingStoryIds([id]);
-          refreshPendingState();
-          stampLastSynced(cms);
-          addLogViaAppsScript(cms.sinkronisasi.urlWebApp, cms.sinkronisasi.token, peran, actionLabel);
-        }
-      });
+      );
+      if (res.ok) {
+        clearPendingStoryIds([id]);
+        refreshPendingState();
+        stampLastSynced(cms);
+        addLogViaAppsScript(cms.sinkronisasi.urlWebApp, cms.sinkronisasi.token, peran, actionLabel);
+        showToast('Berhasil disimpan');
+      } else {
+        reportServerError(res.error);
+      }
+    } else {
+      showToast('Tersimpan lokal');
     }
   };
 
-  const handleBulkUpdateStatus = (ids: string[], newStatus: StoryStatus) => {
+  const handleBulkUpdateStatus = async (ids: string[], newStatus: StoryStatus) => {
     const idSet = new Set(ids);
     const updated = stories.map((s) => {
       if (idSet.has(s.id)) {
@@ -407,26 +765,28 @@ export default function App() {
     addActivityLog(peran, actionLabel);
     setLogs(getStoredLogs());
 
-    showToast('Berhasil disimpan');
-
     if (isSyncConfigured(cms.sinkronisasi) && isOnline) {
-      pushBulkStoryStatusToAppsScript(
+      const res = await pushBulkStoryStatusToAppsScript(
         cms.sinkronisasi.urlWebApp,
         cms.sinkronisasi.token,
         ids,
         newStatus
-      ).then((ok) => {
-        if (ok) {
-          clearPendingStoryIds(ids);
-          refreshPendingState();
-          stampLastSynced(cms);
-          addLogViaAppsScript(cms.sinkronisasi.urlWebApp, cms.sinkronisasi.token, peran, actionLabel);
-        }
-      });
+      );
+      if (res.ok) {
+        clearPendingStoryIds(ids);
+        refreshPendingState();
+        stampLastSynced(cms);
+        addLogViaAppsScript(cms.sinkronisasi.urlWebApp, cms.sinkronisasi.token, peran, actionLabel);
+        showToast('Berhasil disimpan');
+      } else {
+        reportServerError(res.error);
+      }
+    } else {
+      showToast('Tersimpan lokal');
     }
   };
 
-  const handleUpdateStory = (updatedStory: Story) => {
+  const handleUpdateStory = async (updatedStory: Story) => {
     const updated = stories.map((s) => (s.id === updatedStory.id ? updatedStory : s));
     setStories(updated);
     saveStoredStories(updated);
@@ -438,25 +798,27 @@ export default function App() {
     addActivityLog(peran, actionLabel);
     setLogs(getStoredLogs());
 
-    showToast('Berhasil disimpan');
-
     if (isSyncConfigured(cms.sinkronisasi) && isOnline) {
-      pushStoryToAppsScript(
+      const res = await pushStoryToAppsScript(
         cms.sinkronisasi.urlWebApp,
         cms.sinkronisasi.token,
         updatedStory
-      ).then((ok) => {
-        if (ok) {
-          clearPendingStoryIds([updatedStory.id]);
-          refreshPendingState();
-          stampLastSynced(cms);
-          addLogViaAppsScript(cms.sinkronisasi.urlWebApp, cms.sinkronisasi.token, peran, actionLabel);
-        }
-      });
+      );
+      if (res.ok) {
+        clearPendingStoryIds([updatedStory.id]);
+        refreshPendingState();
+        stampLastSynced(cms);
+        addLogViaAppsScript(cms.sinkronisasi.urlWebApp, cms.sinkronisasi.token, peran, actionLabel);
+        showToast('Berhasil disimpan');
+      } else {
+        reportServerError(res.error);
+      }
+    } else {
+      showToast('Tersimpan lokal');
     }
   };
 
-  const handleRefreshAllChecks = () => {
+  const handleRefreshAllChecks = async () => {
     const updated = stories.map((s) => {
       const isUrlValid = Boolean(s.urlYouTube && s.urlYouTube.includes('youtube'));
       return {
@@ -469,24 +831,27 @@ export default function App() {
     saveStoredStories(updated);
     markStoryPendingSync(ids);
     refreshPendingState();
-    showToast('Pengecekan selesai');
 
     if (isSyncConfigured(cms.sinkronisasi) && isOnline) {
-      pushBatchStoriesToAppsScript(
+      const res = await pushBatchStoriesToAppsScript(
         cms.sinkronisasi.urlWebApp,
         cms.sinkronisasi.token,
         updated
-      ).then((ok) => {
-        if (ok) {
-          clearPendingStoryIds(ids);
-          refreshPendingState();
-          stampLastSynced(cms);
-        }
-      });
+      );
+      if (res.ok) {
+        clearPendingStoryIds(ids);
+        refreshPendingState();
+        stampLastSynced(cms);
+        showToast('Pengecekan selesai');
+      } else {
+        reportServerError(res.error);
+      }
+    } else {
+      showToast('Pengecekan selesai');
     }
   };
 
-  const handleSaveCMS = (
+  const handleSaveCMS = async (
     newCMS: CMSSettings,
     tabKey?: keyof Omit<CMSSettings, 'sinkronisasi'>
   ) => {
@@ -505,19 +870,24 @@ export default function App() {
       const payloadData = tabKey
         ? newCMS[tabKey]
         : (({ sinkronisasi: _omit, ...rest }) => rest)(newCMS);
-      saveCMSToAppsScript(
+      const res = await saveCMSToAppsScript(
         newCMS.sinkronisasi.urlWebApp,
         newCMS.sinkronisasi.token,
         payloadTab,
-        payloadData
-      ).then((ok) => {
-        if (ok) {
-          setPendingCMSSync(false);
-          refreshPendingState();
-          stampLastSynced(newCMS);
-          addLogViaAppsScript(newCMS.sinkronisasi.urlWebApp, newCMS.sinkronisasi.token, peran, actionLabel);
-        }
-      });
+        payloadData,
+        newCMS.sinkronisasi.urlWebApp
+      );
+      if (res.ok) {
+        setPendingCMSSync(false);
+        refreshPendingState();
+        stampLastSynced(newCMS);
+        addLogViaAppsScript(newCMS.sinkronisasi.urlWebApp, newCMS.sinkronisasi.token, peran, actionLabel);
+        showToast('Berhasil disimpan');
+      } else {
+        reportServerError(res.error);
+      }
+    } else {
+      showToast('Tersimpan lokal');
     }
   };
 
@@ -527,6 +897,16 @@ export default function App() {
     saveStoredCMS(updated);
     addActivityLog('Superadmin', 'Simpan Pengaturan Sinkronisasi');
     setLogs(getStoredLogs());
+
+    if (isSyncConfigured(syncSettings) && isOnline) {
+      saveCMSToAppsScript(
+        syncSettings.urlWebApp,
+        syncSettings.token,
+        'publicWebAppUrl',
+        syncSettings.urlWebApp,
+        syncSettings.urlWebApp
+      );
+    }
   };
 
   const publicStories = useMemo(() => getPublicStories(stories), [stories]);
@@ -627,15 +1007,19 @@ export default function App() {
           {adminTab === 'dasbor' && (
             <AdminDashboard
               stories={stories}
+              isSyncing={isSyncing}
               onNavigateTab={(tab) => navigate(`#/admin/${tab}`)}
+              onSyncNow={() => handleSyncNow()}
             />
           )}
 
           {adminTab === 'persetujuan' && (
             <AdminApprovals
               stories={stories}
+              isSyncing={isSyncing}
               onUpdateStatus={handleUpdateStatus}
               onBulkUpdate={handleBulkUpdateStatus}
+              onSyncNow={() => handleSyncNow()}
             />
           )}
 
@@ -647,6 +1031,7 @@ export default function App() {
               isSyncing={isSyncing}
               onUpdateStory={handleUpdateStory}
               onUpdateStatus={handleUpdateStatus}
+              onSaveAllStories={() => handlePushAllStories()}
               onSyncNow={() => handleSyncNow()}
             />
           )}
@@ -654,20 +1039,30 @@ export default function App() {
           {adminTab === 'perlu-diperiksa' && (
             <AdminNeedsReview
               stories={stories}
+              isSyncing={isSyncing}
               onUpdateStory={handleUpdateStory}
               onUpdateStatus={handleUpdateStatus}
               onRefreshAllChecks={handleRefreshAllChecks}
+              onSyncNow={() => handleSyncNow()}
             />
           )}
 
-          {adminTab === 'rekap' && <AdminRecap stories={stories} />}
+          {adminTab === 'rekap' && (
+            <AdminRecap
+              stories={stories}
+              isSyncing={isSyncing}
+              onSyncNow={() => handleSyncNow()}
+            />
+          )}
 
           {adminTab === 'cms' && (
             <AdminCMS
               cms={cms}
               role={role}
+              isSyncing={isSyncing}
+              hasPendingCMS={hasPendingCMS}
               onSaveCMS={handleSaveCMS}
-              onSuccessToast={showToast}
+              onSyncCMS={() => handleSyncNow()}
               onPreview={() => navigate('#/')}
             />
           )}
@@ -679,16 +1074,28 @@ export default function App() {
           {adminTab === 'sinkronisasi' && role === 'superadmin' && (
             <AdminSync
               cms={cms}
+              storyCount={stories.length}
               isSyncing={isSyncing}
-              pendingSyncCount={pendingSyncCount}
+              pendingStoryCount={pendingStoryIds.length}
+              hasPendingCMS={hasPendingCMS}
               onSaveSync={handleSaveSync}
               onSyncNow={handleSyncNow}
+              onPushAllToRemote={handlePushAllToRemote}
+              onPullAllFromRemote={handlePullAllFromRemote}
+              onPushStoriesToRemote={handlePushAllStories}
+              onPullStoriesFromRemote={handlePullStoriesFromRemote}
+              onPushCMSToRemote={handlePushAllCMS}
+              onPullCMSFromRemote={handlePullAllCMS}
               onSuccessToast={showToast}
             />
           )}
 
           {adminTab === 'log' && role === 'superadmin' && (
-            <AdminLogs logs={logs} />
+            <AdminLogs
+              logs={logs}
+              isSyncing={isSyncing}
+              onSyncNow={() => handleSyncNow()}
+            />
           )}
 
           {adminTab === 'firebase' && role === 'superadmin' && (

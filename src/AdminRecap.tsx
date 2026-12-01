@@ -10,9 +10,15 @@ import { Story } from './types';
 
 interface AdminRecapProps {
   stories: Story[];
+  isSyncing?: boolean;
+  onSyncNow?: () => void;
 }
 
-export const AdminRecap: React.FC<AdminRecapProps> = ({ stories }) => {
+export const AdminRecap: React.FC<AdminRecapProps> = ({
+  stories,
+  isSyncing = false,
+  onSyncNow,
+}) => {
   const grades = ['8A', '8B', '8C', '8D', '8E'];
 
   const recapData = grades.map((g) => {
@@ -67,12 +73,22 @@ export const AdminRecap: React.FC<AdminRecapProps> = ({ stories }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#F5F1E8]">
           Rekap
         </h1>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {onSyncNow ? (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
+            >
+              {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={handleDownloadCSV}

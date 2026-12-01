@@ -6,8 +6,11 @@
 // ATURAN BAKU: lihat designSystem. UI harus selalu minimalis, bersih, dan tanpa teks petunjuk.
 
 import { CMSSettings } from './types';
+import { parseCSV } from './storyData';
+import type { RemoteCMSPayload } from './syncService';
 
 const STORAGE_KEY_CMS = 'dsg_cms_settings_v1';
+const DEFAULT_SPREADSHEET_ID = '1LxUk3nvskNh1RzqJBpQDyxHlVBwTr3icsrkwq5AyWQg';
 
 export const INITIAL_CMS_SETTINGS: CMSSettings = {
   identitas: {
@@ -148,12 +151,28 @@ export function getStoredCMS(): CMSSettings {
         sinkronisasi: {
           ...INITIAL_CMS_SETTINGS.sinkronisasi,
           ...parsed.sinkronisasi,
-          idSpreadsheet: parsed.sinkronisasi?.idSpreadsheet || INITIAL_CMS_SETTINGS.sinkronisasi.idSpreadsheet,
+          urlWebApp:
+            parsed.sinkronisasi?.urlWebApp ||
+            (import.meta.env?.VITE_APPS_SCRIPT_URL as string | undefined) ||
+            INITIAL_CMS_SETTINGS.sinkronisasi.urlWebApp,
+          idSpreadsheet:
+            parsed.sinkronisasi?.idSpreadsheet ||
+            INITIAL_CMS_SETTINGS.sinkronisasi.idSpreadsheet,
         },
       };
     }
   } catch {
     // ignore
+  }
+  const envWebApp = (import.meta.env?.VITE_APPS_SCRIPT_URL as string | undefined) || '';
+  if (envWebApp) {
+    return {
+      ...INITIAL_CMS_SETTINGS,
+      sinkronisasi: {
+        ...INITIAL_CMS_SETTINGS.sinkronisasi,
+        urlWebApp: envWebApp,
+      },
+    };
   }
   return INITIAL_CMS_SETTINGS;
 }
@@ -168,8 +187,15 @@ export function saveStoredCMS(settings: CMSSettings): void {
 
 export function mergeRemoteCMSWithLocal(
   localCms: CMSSettings,
-  remotePartial: Partial<CMSSettings>
+  remotePartial: RemoteCMSPayload
 ): CMSSettings {
+  const discoveredWebAppUrl =
+    !localCms.sinkronisasi.urlWebApp?.trim() &&
+    typeof remotePartial.publicWebAppUrl === 'string' &&
+    remotePartial.publicWebAppUrl.trim()
+      ? remotePartial.publicWebAppUrl.trim()
+      : localCms.sinkronisasi.urlWebApp;
+
   const merged: CMSSettings = {
     ...localCms,
     identitas: remotePartial.identitas
@@ -219,9 +245,46 @@ export function mergeRemoteCMSWithLocal(
     footerKontak: remotePartial.footerKontak
       ? { ...localCms.footerKontak, ...remotePartial.footerKontak }
       : localCms.footerKontak,
-    sinkronisasi: localCms.sinkronisasi,
+    sinkronisasi: {
+      ...localCms.sinkronisasi,
+      urlWebApp: discoveredWebAppUrl,
+    },
   };
   saveStoredCMS(merged);
   return merged;
+}
+
+export async function fetchLiveGoogleSheetCMS(
+  spreadsheetId?: string
+): Promise<RemoteCMSPayload | null> {
+  try {
+    const targetId = (spreadsheetId || DEFAULT_SPREADSHEET_ID).trim();
+    const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(targetId)}/gviz/tq?tqx=out:csv&sheet=PengaturanCMS&t=${Date.now()}`;
+    const res = await fetch(csvUrl);
+    if (!res.ok) return null;
+    const text = await res.text();
+    const rows = parseCSV(text);
+    if (rows.length <= 1) return null;
+
+    // Validate header so we never misparse Form Responses when PengaturanCMS sheet does not exist yet
+    if (rows[0][0]?.trim() !== 'Tab' || rows[0][1]?.trim() !== 'JSON') {
+      return null;
+    }
+
+    const result: Record<string, unknown> = {};
+    for (let i = 1; i < rows.length; i++) {
+      const tab = (rows[i][0] || '').trim();
+      const rawJson = rows[i][1];
+      if (!tab || !rawJson || tab === 'sinkronisasi') continue;
+      try {
+        result[tab] = JSON.parse(rawJson);
+      } catch {
+        // skip invalid JSON
+      }
+    }
+    return Object.keys(result).length > 0 ? (result as RemoteCMSPayload) : null;
+  } catch {
+    return null;
+  }
 }
 

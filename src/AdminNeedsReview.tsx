@@ -11,16 +11,20 @@ import { isValidYouTubeUrl } from './security';
 
 interface AdminNeedsReviewProps {
   stories: Story[];
+  isSyncing?: boolean;
   onUpdateStory: (story: Story) => void;
   onUpdateStatus: (id: string, newStatus: StoryStatus) => void;
   onRefreshAllChecks: () => void;
+  onSyncNow?: () => void;
 }
 
 export const AdminNeedsReview: React.FC<AdminNeedsReviewProps> = ({
   stories,
+  isSyncing = false,
   onUpdateStory,
   onUpdateStatus,
   onRefreshAllChecks,
+  onSyncNow,
 }) => {
   const [checkingId, setCheckingId] = useState<string | null>(null);
 
@@ -46,18 +50,31 @@ export const AdminNeedsReview: React.FC<AdminNeedsReviewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#F5F1E8]">
           Perlu Diperiksa
         </h1>
 
-        <button
-          type="button"
-          onClick={onRefreshAllChecks}
-          className="h-10 px-5 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 transition-all self-start sm:self-auto"
-        >
-          Periksa Semua
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onRefreshAllChecks}
+            className="h-10 px-5 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 transition-all"
+          >
+            Periksa Semua
+          </button>
+
+          {onSyncNow ? (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
+            >
+              {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {problematicStories.length > 0 ? (

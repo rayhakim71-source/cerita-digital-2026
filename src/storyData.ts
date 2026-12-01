@@ -281,7 +281,7 @@ export function mergeRemoteStoriesWithLocal(
   return merged;
 }
 
-function parseCSV(text: string): string[][] {
+export function parseCSV(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let currentVal = '';

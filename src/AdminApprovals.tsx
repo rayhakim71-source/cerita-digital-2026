@@ -13,14 +13,18 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface AdminApprovalsProps {
   stories: Story[];
+  isSyncing?: boolean;
   onUpdateStatus: (id: string, newStatus: StoryStatus, note?: string) => void;
   onBulkUpdate: (ids: string[], newStatus: StoryStatus) => void;
+  onSyncNow?: () => void;
 }
 
 export const AdminApprovals: React.FC<AdminApprovalsProps> = ({
   stories,
+  isSyncing = false,
   onUpdateStatus,
   onBulkUpdate,
+  onSyncNow,
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -99,29 +103,42 @@ export const AdminApprovals: React.FC<AdminApprovalsProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#F5F1E8]">
           Persetujuan
         </h1>
 
-        {selectedIds.length > 0 ? (
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedIds.length > 0 ? (
+            <>
+              <button
+                type="button"
+                onClick={handleBulkApprove}
+                className="h-10 px-4 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-95 transition-all"
+              >
+                Setujui ({selectedIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkReject}
+                className="h-10 px-4 rounded-lg bg-[#24242E] border border-[#34343F] text-[#D9534F] text-sm font-semibold hover:bg-[#34343F] transition-all"
+              >
+                Tolak ({selectedIds.length})
+              </button>
+            </>
+          ) : null}
+
+          {onSyncNow ? (
             <button
               type="button"
-              onClick={handleBulkApprove}
-              className="h-10 px-4 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-95 transition-all"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
             >
-              Setujui ({selectedIds.length})
+              {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
             </button>
-            <button
-              type="button"
-              onClick={handleBulkReject}
-              className="h-10 px-4 rounded-lg bg-[#24242E] border border-[#34343F] text-[#D9534F] text-sm font-semibold hover:bg-[#34343F] transition-all"
-            >
-              Tolak ({selectedIds.length})
-            </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
 
       {pendingStories.length > 0 ? (

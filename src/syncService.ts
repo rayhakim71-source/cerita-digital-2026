@@ -12,6 +12,16 @@ const STORAGE_KEY_EDITED_STORIES = 'dsg_edited_story_ids_v1';
 const STORAGE_KEY_PENDING_CMS = 'dsg_pending_cms_v1';
 const DRIVE_IMAGE_CACHE_PREFIX = 'dsg_drive_img_';
 
+export type RemoteCMSPayload = Partial<CMSSettings> & {
+  publicWebAppUrl?: string;
+};
+
+export interface SyncActionResult<T = unknown> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
 export function getAppsScriptTemplate(sync?: Partial<CMSSettings['sinkronisasi']>): string {
   const token = sync?.token?.trim() || 'GANTI_DENGAN_TOKEN_AMAN';
   const spreadsheetId = sync?.idSpreadsheet?.trim() || '1LxUk3nvskNh1RzqJBpQDyxHlVBwTr3icsrkwq5AyWQg';
@@ -47,8 +57,7 @@ function onFormSubmit(e) {
 
   const row = sheet.getRange(rowIdx, 1, 1, 13).getValues()[0];
   const kode = row[8] || ("ST-" + ("0000" + (rowIdx - 1)).slice(-4));
-  const izin = String(row[7] || "Ya").trim();
-  const status = row[9] || (izin === "Ya" ? "Menunggu" : "Menunggu");
+  const status = row[9] || "Menunggu";
   const namaTampil = row[10] || generateDisplayName(row[1]);
   const videoId = extractYouTubeId(row[5]);
   const hasilCek = row[12] || (videoId ? "Tersedia" : "Format salah");
@@ -139,7 +148,7 @@ function doPost(e) {
     }
 
     if (action === "saveCMS") {
-      saveCMSToSheet(postData.tab, postData.data);
+      saveCMSToSheet(postData.tab, postData.data, postData.publicWebAppUrl);
       return jsonResponse({ status: "success" });
     }
 
@@ -426,17 +435,21 @@ function fetchCMSFromSheet() {
   return cms;
 }
 
-function saveCMSToSheet(tab, data) {
+function saveCMSToSheet(tab, data, publicWebAppUrl) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
     const sheet = getOrCreateSheet(ss, CONFIG.SHEET_CMS, ["Tab", "JSON", "Diperbarui"]);
-    const entries = (tab === "all" && data) ? data : (function() {
+    const entries = (tab === "all" && data) ? Object.assign({}, data) : (function() {
       const obj = {};
       obj[tab] = data;
       return obj;
     })();
+
+    if (publicWebAppUrl && String(publicWebAppUrl).trim()) {
+      entries["publicWebAppUrl"] = String(publicWebAppUrl).trim();
+    }
 
     const nowStr = new Date().toISOString();
     const keys = Object.keys(entries);
@@ -647,8 +660,8 @@ export function setPendingCMSSync(pending: boolean): void {
 async function postToAppsScript<T = unknown>(
   url: string,
   payload: Record<string, unknown>
-): Promise<{ ok: boolean; data?: T }> {
-  if (!url?.trim()) return { ok: false };
+): Promise<SyncActionResult<T>> {
+  if (!url?.trim()) return { ok: false, error: 'URL Web App kosong' };
   try {
     const res = await fetch(url.trim(), {
       method: 'POST',
@@ -658,34 +671,45 @@ async function postToAppsScript<T = unknown>(
       },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) return { ok: false };
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const json = await res.json();
     if (json && json.status === 'success') {
       return { ok: true, data: json as T };
     }
-    return { ok: false };
+    return { ok: false, error: json?.message || 'Gagal memproses' };
   } catch {
-    return { ok: false };
+    return { ok: false, error: 'Gagal koneksi' };
   }
 }
 
-export async function testAppsScriptConnection(url: string, token: string): Promise<boolean> {
-  if (!url?.trim()) return false;
+export async function testAppsScriptConnectionDetailed(
+  url: string,
+  token: string
+): Promise<{ ok: boolean; statusText: string }> {
+  if (!url?.trim()) return { ok: false, statusText: 'Gagal' };
   try {
-    const testUrl = `${url.trim()}?action=ping&token=${encodeURIComponent((token || '').trim())}`;
+    const sep = url.includes('?') ? '&' : '?';
+    const testUrl = `${url.trim()}${sep}action=ping&token=${encodeURIComponent((token || '').trim())}`;
     const res = await fetch(testUrl, { method: 'GET', mode: 'cors' });
     if (res.ok) {
       const data = await res.json();
-      if (data.status !== 'success') return false;
-      if (token?.trim()) {
-        return data.authorized !== false;
+      if (data.status !== 'success') {
+        return { ok: false, statusText: 'Gagal' };
       }
-      return true;
+      if (token?.trim() && data.authorized === false) {
+        return { ok: false, statusText: 'Token salah' };
+      }
+      return { ok: true, statusText: 'Terhubung' };
     }
   } catch {
     // fallback
   }
-  return false;
+  return { ok: false, statusText: 'Gagal' };
+}
+
+export async function testAppsScriptConnection(url: string, token: string): Promise<boolean> {
+  const res = await testAppsScriptConnectionDetailed(url, token);
+  return res.ok;
 }
 
 export async function fetchStoriesFromAppsScript(
@@ -698,7 +722,10 @@ export async function fetchStoriesFromAppsScript(
       ? `action=getStories&token=${encodeURIComponent(token.trim())}`
       : 'action=getStories';
     const sep = url.includes('?') ? '&' : '?';
-    const res = await fetch(`${url.trim()}${sep}${query}`, { method: 'GET', mode: 'cors' });
+    const res = await fetch(`${url.trim()}${sep}${query}&t=${Date.now()}`, {
+      method: 'GET',
+      mode: 'cors',
+    });
     if (!res.ok) return null;
     const json = await res.json();
     if (json?.status === 'success' && Array.isArray(json.data)) {
@@ -712,15 +739,18 @@ export async function fetchStoriesFromAppsScript(
 
 export async function fetchCMSFromAppsScript(
   url: string
-): Promise<Partial<CMSSettings> | null> {
+): Promise<RemoteCMSPayload | null> {
   if (!url?.trim()) return null;
   try {
     const sep = url.includes('?') ? '&' : '?';
-    const res = await fetch(`${url.trim()}${sep}action=getCMS`, { method: 'GET', mode: 'cors' });
+    const res = await fetch(`${url.trim()}${sep}action=getCMS&t=${Date.now()}`, {
+      method: 'GET',
+      mode: 'cors',
+    });
     if (!res.ok) return null;
     const json = await res.json();
     if (json?.status === 'success' && json.data && typeof json.data === 'object') {
-      return json.data as Partial<CMSSettings>;
+      return json.data as RemoteCMSPayload;
     }
   } catch {
     // ignore
@@ -735,8 +765,8 @@ export async function pushStoryStatusToAppsScript(
   status: StoryStatus,
   catatanGuru?: string,
   urlYouTube?: string
-): Promise<boolean> {
-  const res = await postToAppsScript(url, {
+): Promise<SyncActionResult> {
+  return postToAppsScript(url, {
     action: 'updateStoryStatus',
     token: token.trim(),
     id,
@@ -744,7 +774,6 @@ export async function pushStoryStatusToAppsScript(
     catatanGuru,
     urlYouTube,
   });
-  return res.ok;
 }
 
 export async function pushBulkStoryStatusToAppsScript(
@@ -752,56 +781,54 @@ export async function pushBulkStoryStatusToAppsScript(
   token: string,
   ids: string[],
   status: StoryStatus
-): Promise<boolean> {
-  const res = await postToAppsScript(url, {
+): Promise<SyncActionResult> {
+  return postToAppsScript(url, {
     action: 'bulkUpdateStoryStatus',
     token: token.trim(),
     ids,
     status,
   });
-  return res.ok;
 }
 
 export async function pushStoryToAppsScript(
   url: string,
   token: string,
   story: Story
-): Promise<boolean> {
-  const res = await postToAppsScript(url, {
+): Promise<SyncActionResult> {
+  return postToAppsScript(url, {
     action: 'updateStory',
     token: token.trim(),
     story,
   });
-  return res.ok;
 }
 
 export async function pushBatchStoriesToAppsScript(
   url: string,
   token: string,
   stories: Story[]
-): Promise<boolean> {
-  if (!stories.length) return true;
-  const res = await postToAppsScript(url, {
+): Promise<SyncActionResult> {
+  if (!stories.length) return { ok: true };
+  return postToAppsScript(url, {
     action: 'syncStories',
     token: token.trim(),
     stories,
   });
-  return res.ok;
 }
 
 export async function saveCMSToAppsScript(
   url: string,
   token: string,
   tab: string,
-  data: unknown
-): Promise<boolean> {
-  const res = await postToAppsScript(url, {
+  data: unknown,
+  publicWebAppUrl?: string
+): Promise<SyncActionResult> {
+  return postToAppsScript(url, {
     action: 'saveCMS',
     token: token.trim(),
     tab,
     data,
+    publicWebAppUrl: publicWebAppUrl || url.trim(),
   });
-  return res.ok;
 }
 
 export async function verifyLoginViaAppsScript(
@@ -856,7 +883,7 @@ export async function fetchLogsViaAppsScript(
   try {
     const sep = url.includes('?') ? '&' : '?';
     const res = await fetch(
-      `${url.trim()}${sep}action=getLogs&token=${encodeURIComponent(token.trim())}`,
+      `${url.trim()}${sep}action=getLogs&token=${encodeURIComponent(token.trim())}&t=${Date.now()}`,
       { method: 'GET', mode: 'cors' }
     );
     if (!res.ok) return null;

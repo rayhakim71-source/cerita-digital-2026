@@ -11,10 +11,17 @@ import { BarChart } from './BarChart';
 
 interface AdminDashboardProps {
   stories: Story[];
+  isSyncing?: boolean;
   onNavigateTab: (tab: string) => void;
+  onSyncNow?: () => void;
 }
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = ({ stories, onNavigateTab }) => {
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  stories,
+  isSyncing = false,
+  onNavigateTab,
+  onSyncNow,
+}) => {
   const totalStories = stories.length;
   const approvedCount = stories.filter((s) => s.status === 'Disetujui').length;
   const pendingCount = stories.filter((s) => s.status === 'Menunggu').length;
@@ -33,9 +40,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ stories, onNavig
 
   return (
     <div className="space-y-8">
-      <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#F5F1E8]">
-        Dasbor
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#F5F1E8]">
+          Dasbor
+        </h1>
+
+        {onSyncNow ? (
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={onSyncNow}
+            className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
+          >
+            {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
+          </button>
+        ) : null}
+      </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#1A1A22] border border-[#34343F] rounded-xl p-5">

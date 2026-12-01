@@ -18,6 +18,7 @@ interface AdminAllStoriesProps {
   isSyncing?: boolean;
   onUpdateStory: (story: Story) => void;
   onUpdateStatus: (id: string, newStatus: StoryStatus) => void;
+  onSaveAllStories?: () => void;
   onSyncNow?: () => void;
 }
 
@@ -28,6 +29,7 @@ export const AdminAllStories: React.FC<AdminAllStoriesProps> = ({
   isSyncing = false,
   onUpdateStory,
   onUpdateStatus,
+  onSaveAllStories,
   onSyncNow,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -92,16 +94,29 @@ export const AdminAllStories: React.FC<AdminAllStoriesProps> = ({
           Semua Karya
         </h1>
 
-        {onSyncNow ? (
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={onSyncNow}
-            className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
-          >
-            {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
-          </button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {onSaveAllStories ? (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSaveAllStories}
+              className="h-10 px-4 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-xs font-semibold hover:opacity-90 transition-all disabled:opacity-40"
+            >
+              {isSyncing ? 'Menyimpan...' : 'Simpan'}
+            </button>
+          ) : null}
+
+          {onSyncNow ? (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
+            >
+              {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">

@@ -13,16 +13,20 @@ import { ImageFieldUploader } from './ImageFieldUploader';
 interface AdminCMSProps {
   cms: CMSSettings;
   role: UserRole;
+  isSyncing?: boolean;
+  hasPendingCMS?: boolean;
   onSaveCMS: (newCMS: CMSSettings, tabKey?: keyof Omit<CMSSettings, 'sinkronisasi'>) => void;
-  onSuccessToast: (msg: string) => void;
+  onSyncCMS?: () => void;
   onPreview: () => void;
 }
 
 export const AdminCMS: React.FC<AdminCMSProps> = ({
   cms,
   role,
+  isSyncing = false,
+  hasPendingCMS = false,
   onSaveCMS,
-  onSuccessToast,
+  onSyncCMS,
   onPreview,
 }) => {
   const isSuperadmin = role === 'superadmin';
@@ -62,7 +66,6 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
   const handleSaveTab = () => {
     const tabKey = tabKeyMap[activeTab];
     onSaveCMS(draft, tabKey);
-    onSuccessToast('Berhasil disimpan');
   };
 
   const handleClearBannerText = () => {
@@ -82,18 +85,31 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#F5F1E8]">
           CMS
         </h1>
 
-        <button
-          type="button"
-          onClick={onPreview}
-          className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-[#F5F1E8] text-sm font-semibold transition-colors self-start sm:self-auto"
-        >
-          Pratinjau
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSyncCMS ? (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncCMS}
+              className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-[#E8B04A] text-sm font-semibold transition-colors disabled:opacity-40"
+            >
+              {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={onPreview}
+            className="h-10 px-4 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-[#F5F1E8] text-sm font-semibold transition-colors"
+          >
+            Pratinjau
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center gap-6 border-b border-[#34343F] overflow-x-auto no-scrollbar pb-1">
@@ -196,7 +212,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isIdentitasChanged}
+              disabled={isSyncing || (!isIdentitasChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
@@ -282,7 +298,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isTemaChanged}
+              disabled={isSyncing || (!isTemaChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
@@ -325,7 +341,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isNavigasiChanged}
+              disabled={isSyncing || (!isNavigasiChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
@@ -382,7 +398,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isTombolChanged}
+              disabled={isSyncing || (!isTombolChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
@@ -518,7 +534,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isBagianChanged}
+              disabled={isSyncing || (!isBagianChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
@@ -570,7 +586,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isGaleriChanged}
+              disabled={isSyncing || (!isGaleriChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
@@ -637,7 +653,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isFiturChanged}
+              disabled={isSyncing || (!isFiturChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
@@ -705,7 +721,7 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
           <div className="pt-4 border-t border-[#34343F] flex justify-end">
             <button
               type="button"
-              disabled={!isFooterChanged}
+              disabled={isSyncing || (!isFooterChanged && !hasPendingCMS)}
               onClick={handleSaveTab}
               className="h-10 px-6 rounded-lg bg-[#E8B04A] text-[#0F0F14] text-sm font-semibold hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
             >
