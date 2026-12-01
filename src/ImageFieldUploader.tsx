@@ -5,9 +5,16 @@
 
 // ATURAN BAKU: lihat designSystem. UI harus selalu minimalis, bersih, dan tanpa teks petunjuk.
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { ImageSource } from './types';
 import { Trash2 } from 'lucide-react';
+import { getStoredCMS } from './cmsData';
+import {
+  deleteFileViaAppsScript,
+  fetchDriveImageViaAppsScript,
+  isSyncConfigured,
+  uploadImageViaAppsScript,
+} from './syncService';
 
 interface ImageFieldUploaderProps {
   label: string;
@@ -24,7 +31,35 @@ export const ImageFieldUploader: React.FC<ImageFieldUploaderProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'Unggah' | 'Tautan'>(value.tipe === 'drive' ? 'Unggah' : 'Tautan');
   const [isUploading, setIsUploading] = useState(false);
+  const [previewSrc, setPreviewSrc] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const raw = value.nilai || '';
+    if (!raw) {
+      setPreviewSrc('');
+      return;
+    }
+    if (raw.startsWith('http') || raw.startsWith('data:') || raw.startsWith('/')) {
+      setPreviewSrc(raw);
+      return;
+    }
+    const fileId = raw.startsWith('drive:') ? raw.slice(6) : raw;
+    const sync = getStoredCMS().sinkronisasi;
+    if (sync?.urlWebApp) {
+      fetchDriveImageViaAppsScript(sync.urlWebApp, fileId).then((b64) => {
+        if (active) {
+          setPreviewSrc(b64 || `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`);
+        }
+      });
+    } else {
+      setPreviewSrc(`https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`);
+    }
+    return () => {
+      active = false;
+    };
+  }, [value.nilai]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -39,8 +74,26 @@ export const ImageFieldUploader: React.FC<ImageFieldUploaderProps> = ({
 
     setIsUploading(true);
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const dataUrl = reader.result as string;
+      const sync = getStoredCMS().sinkronisasi;
+
+      if (isSyncConfigured(sync) && sync.idFolderDrive?.trim() && navigator.onLine) {
+        const base64Only = dataUrl.split(',')[1] || '';
+        const uploaded = await uploadImageViaAppsScript(
+          sync.urlWebApp,
+          sync.token,
+          file.name,
+          base64Only,
+          file.type
+        );
+        if (uploaded?.fileId) {
+          setIsUploading(false);
+          onChange({ tipe: 'drive', nilai: `drive:${uploaded.fileId}` });
+          return;
+        }
+      }
+
       setIsUploading(false);
       onChange({ tipe: 'drive', nilai: dataUrl });
     };
@@ -50,7 +103,15 @@ export const ImageFieldUploader: React.FC<ImageFieldUploaderProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleClear = () => {
+  const handleClear = async () => {
+    const raw = value.nilai || '';
+    if (raw.startsWith('drive:')) {
+      const fileId = raw.slice(6);
+      const sync = getStoredCMS().sinkronisasi;
+      if (isSyncConfigured(sync) && navigator.onLine) {
+        await deleteFileViaAppsScript(sync.urlWebApp, sync.token, fileId);
+      }
+    }
     onChange({ tipe: activeTab === 'Unggah' ? 'drive' : 'tautan', nilai: '' });
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -125,14 +186,16 @@ export const ImageFieldUploader: React.FC<ImageFieldUploaderProps> = ({
       {value.nilai ? (
         <div className="flex items-center gap-3 pt-2">
           <div className="w-24 h-16 rounded-md bg-[#24242E] border border-[#34343F] overflow-hidden flex items-center justify-center shrink-0">
-            <img
-              src={value.nilai}
-              alt=""
-              className="w-full h-full object-cover"
-              onError={(e) => {
-                (e.target as HTMLElement).style.display = 'none';
-              }}
-            />
+            {previewSrc ? (
+              <img
+                src={previewSrc}
+                alt=""
+                className="w-full h-full object-cover"
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
+              />
+            ) : null}
           </div>
           <button
             type="button"

@@ -5,8 +5,9 @@
 
 // ATURAN BAKU: lihat designSystem. UI harus selalu minimalis, bersih, dan tanpa teks petunjuk.
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CMSSettings, UserRole } from './types';
+import { fetchDriveImageViaAppsScript } from './syncService';
 
 interface HeaderProps {
   cms: CMSSettings;
@@ -25,6 +26,31 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenLogin,
 }) => {
   const isFormAvailable = Boolean(cms.galeri.tautanGoogleForm && cms.galeri.tautanGoogleForm.trim() !== '');
+  const [logoSrc, setLogoSrc] = useState<string>('');
+
+  useEffect(() => {
+    let active = true;
+    const raw = cms.identitas.logo.nilai || '';
+    if (!raw) {
+      setLogoSrc('');
+      return;
+    }
+    if (raw.startsWith('http') || raw.startsWith('data:') || raw.startsWith('/')) {
+      setLogoSrc(raw);
+      return;
+    }
+    const fileId = raw.startsWith('drive:') ? raw.slice(6) : raw;
+    if (cms.sinkronisasi.urlWebApp) {
+      fetchDriveImageViaAppsScript(cms.sinkronisasi.urlWebApp, fileId).then((b64) => {
+        if (active) setLogoSrc(b64 || `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`);
+      });
+    } else {
+      setLogoSrc(`https://drive.google.com/thumbnail?id=${fileId}&sz=w800`);
+    }
+    return () => {
+      active = false;
+    };
+  }, [cms.identitas.logo.nilai, cms.sinkronisasi.urlWebApp]);
 
   const publicNavItems = [
     { id: 'home', label: 'Home', path: '#/' },
@@ -57,9 +83,9 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={() => onNavigate('#/')}
           className="cursor-pointer flex items-center gap-3 select-none"
         >
-          {cms.identitas.logo.nilai ? (
+          {logoSrc ? (
             <img
-              src={cms.identitas.logo.nilai}
+              src={logoSrc}
               alt=""
               className="h-8 max-w-[120px] object-contain"
               onError={(e) => {

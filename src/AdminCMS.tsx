@@ -5,7 +5,7 @@
 
 // ATURAN BAKU: lihat designSystem. UI harus selalu minimalis, bersih, dan tanpa teks petunjuk.
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CMSSettings, UserRole } from './types';
 import { AutoExpandingTextarea } from './AutoExpandingTextarea';
 import { ImageFieldUploader } from './ImageFieldUploader';
@@ -13,7 +13,7 @@ import { ImageFieldUploader } from './ImageFieldUploader';
 interface AdminCMSProps {
   cms: CMSSettings;
   role: UserRole;
-  onSaveCMS: (newCMS: CMSSettings) => void;
+  onSaveCMS: (newCMS: CMSSettings, tabKey?: keyof Omit<CMSSettings, 'sinkronisasi'>) => void;
   onSuccessToast: (msg: string) => void;
   onPreview: () => void;
 }
@@ -35,6 +35,10 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
 
   const [draft, setDraft] = useState<CMSSettings>(JSON.parse(JSON.stringify(cms)));
 
+  useEffect(() => {
+    setDraft(JSON.parse(JSON.stringify(cms)));
+  }, [cms]);
+
   const isIdentitasChanged = JSON.stringify(draft.identitas) !== JSON.stringify(cms.identitas);
   const isTemaChanged = JSON.stringify(draft.tema) !== JSON.stringify(cms.tema);
   const isNavigasiChanged = JSON.stringify(draft.navigasi) !== JSON.stringify(cms.navigasi);
@@ -44,8 +48,20 @@ export const AdminCMS: React.FC<AdminCMSProps> = ({
   const isFiturChanged = JSON.stringify(draft.fitur) !== JSON.stringify(cms.fitur);
   const isFooterChanged = JSON.stringify(draft.footerKontak) !== JSON.stringify(cms.footerKontak);
 
+  const tabKeyMap: Record<string, keyof Omit<CMSSettings, 'sinkronisasi'>> = {
+    Identitas: 'identitas',
+    Tema: 'tema',
+    Navigasi: 'navigasi',
+    Tombol: 'tombol',
+    'Bagian Halaman': 'bagianHalaman',
+    Galeri: 'galeri',
+    Fitur: 'fitur',
+    'Footer dan Kontak': 'footerKontak',
+  };
+
   const handleSaveTab = () => {
-    onSaveCMS(draft);
+    const tabKey = tabKeyMap[activeTab];
+    onSaveCMS(draft, tabKey);
     onSuccessToast('Berhasil disimpan');
   };
 

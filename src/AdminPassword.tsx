@@ -9,6 +9,8 @@ import React, { useState } from 'react';
 import { UserRole } from './types';
 import { updateAdminPassword, forceSetPassword } from './authData';
 import { addActivityLog } from './activityLogs';
+import { getStoredCMS } from './cmsData';
+import { addLogViaAppsScript, isSyncConfigured } from './syncService';
 
 interface AdminPasswordProps {
   role: UserRole;
@@ -46,6 +48,10 @@ export const AdminPassword: React.FC<AdminPasswordProps> = ({ role, onSuccessToa
     const ok = await updateAdminPassword(oldPassword, newPassword);
     if (ok) {
       addActivityLog('Admin', 'Ubah Kata Sandi');
+      const sync = getStoredCMS().sinkronisasi;
+      if (isSyncConfigured(sync) && navigator.onLine) {
+        addLogViaAppsScript(sync.urlWebApp, sync.token, 'Admin', 'Ubah Kata Sandi');
+      }
       onSuccessToast('Berhasil disimpan');
       setOldPassword('');
       setNewPassword('');
@@ -73,7 +79,12 @@ export const AdminPassword: React.FC<AdminPasswordProps> = ({ role, onSuccessToa
 
     const ok = await forceSetPassword(targetRole, superNewPass);
     if (ok) {
-      addActivityLog('Superadmin', `Ubah Kata Sandi (${targetRole})`);
+      const actionMsg = `Ubah Kata Sandi (${targetRole})`;
+      addActivityLog('Superadmin', actionMsg);
+      const sync = getStoredCMS().sinkronisasi;
+      if (isSyncConfigured(sync) && navigator.onLine) {
+        addLogViaAppsScript(sync.urlWebApp, sync.token, 'Superadmin', actionMsg);
+      }
       onSuccessToast('Berhasil disimpan');
       setSuperNewPass('');
       setSuperConfirmPass('');

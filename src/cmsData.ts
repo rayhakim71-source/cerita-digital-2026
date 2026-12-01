@@ -165,3 +165,63 @@ export function saveStoredCMS(settings: CMSSettings): void {
     // ignore
   }
 }
+
+export function mergeRemoteCMSWithLocal(
+  localCms: CMSSettings,
+  remotePartial: Partial<CMSSettings>
+): CMSSettings {
+  const merged: CMSSettings = {
+    ...localCms,
+    identitas: remotePartial.identitas
+      ? { ...localCms.identitas, ...remotePartial.identitas }
+      : localCms.identitas,
+    tema: remotePartial.tema
+      ? { ...localCms.tema, ...remotePartial.tema }
+      : localCms.tema,
+    navigasi: Array.isArray(remotePartial.navigasi)
+      ? remotePartial.navigasi
+      : localCms.navigasi,
+    tombol: remotePartial.tombol
+      ? { ...localCms.tombol, ...remotePartial.tombol }
+      : localCms.tombol,
+    bagianHalaman: remotePartial.bagianHalaman
+      ? {
+          ...localCms.bagianHalaman,
+          ...remotePartial.bagianHalaman,
+          banner: {
+            ...localCms.bagianHalaman.banner,
+            ...remotePartial.bagianHalaman.banner,
+          },
+          sambutan: {
+            ...localCms.bagianHalaman.sambutan,
+            ...remotePartial.bagianHalaman.sambutan,
+          },
+          navigasiKelas: {
+            ...localCms.bagianHalaman.navigasiKelas,
+            ...remotePartial.bagianHalaman.navigasiKelas,
+          },
+          karyaTerbaru: {
+            ...localCms.bagianHalaman.karyaTerbaru,
+            ...remotePartial.bagianHalaman.karyaTerbaru,
+          },
+          aboutProject: {
+            ...localCms.bagianHalaman.aboutProject,
+            ...remotePartial.bagianHalaman.aboutProject,
+          },
+        }
+      : localCms.bagianHalaman,
+    galeri: remotePartial.galeri
+      ? { ...localCms.galeri, ...remotePartial.galeri }
+      : localCms.galeri,
+    fitur: remotePartial.fitur
+      ? { ...localCms.fitur, ...remotePartial.fitur }
+      : localCms.fitur,
+    footerKontak: remotePartial.footerKontak
+      ? { ...localCms.footerKontak, ...remotePartial.footerKontak }
+      : localCms.footerKontak,
+    sinkronisasi: localCms.sinkronisasi,
+  };
+  saveStoredCMS(merged);
+  return merged;
+}
+

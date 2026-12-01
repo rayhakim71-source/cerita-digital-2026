@@ -5,9 +5,10 @@
 
 // ATURAN BAKU: lihat designSystem. UI harus selalu minimalis, bersih, dan tanpa teks petunjuk.
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CMSSettings, Story } from './types';
 import { StoryCard } from './StoryCard';
+import { fetchDriveImageViaAppsScript } from './syncService';
 
 interface HomePageProps {
   cms: CMSSettings;
@@ -28,6 +29,32 @@ export const HomePage: React.FC<HomePageProps> = ({
   const navigasiKelas = bagianHalaman.navigasiKelas;
   const karyaTerbaru = bagianHalaman.karyaTerbaru;
 
+  const [bannerSrc, setBannerSrc] = useState<string>('');
+
+  useEffect(() => {
+    let active = true;
+    const raw = banner.gambar.nilai || '';
+    if (!raw) {
+      setBannerSrc('');
+      return;
+    }
+    if (raw.startsWith('http') || raw.startsWith('data:') || raw.startsWith('/')) {
+      setBannerSrc(raw);
+      return;
+    }
+    const fileId = raw.startsWith('drive:') ? raw.slice(6) : raw;
+    if (cms.sinkronisasi.urlWebApp) {
+      fetchDriveImageViaAppsScript(cms.sinkronisasi.urlWebApp, fileId).then((b64) => {
+        if (active) setBannerSrc(b64 || `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`);
+      });
+    } else {
+      setBannerSrc(`https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`);
+    }
+    return () => {
+      active = false;
+    };
+  }, [banner.gambar.nilai, cms.sinkronisasi.urlWebApp]);
+
   const hasBannerText = Boolean(banner.judul?.trim() || banner.subjudul?.trim() || banner.sekolah?.trim());
   const isFormAvailable = Boolean(galeri.tautanGoogleForm && galeri.tautanGoogleForm.trim() !== '');
 
@@ -45,9 +72,9 @@ export const HomePage: React.FC<HomePageProps> = ({
     <div className="space-y-16 pb-12">
       {banner.visible ? (
         <section className="relative w-full overflow-hidden min-h-[420px] md:min-h-[500px] flex items-center justify-center bg-[#1A1A22] border-b border-[#34343F]">
-          {banner.gambar.nilai ? (
+          {bannerSrc ? (
             <img
-              src={banner.gambar.nilai}
+              src={bannerSrc}
               alt=""
               className="absolute inset-0 w-full h-full object-cover"
               onError={(e) => {

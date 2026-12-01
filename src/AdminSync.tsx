@@ -5,32 +5,46 @@
 
 // ATURAN BAKU: lihat designSystem. UI harus selalu minimalis, bersih, dan tanpa teks petunjuk.
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { CMSSettings } from './types';
-import { APPS_SCRIPT_CODE_TEMPLATE, testAppsScriptConnection } from './syncService';
+import { getAppsScriptTemplate, testAppsScriptConnection } from './syncService';
 import { AutoExpandingTextarea } from './AutoExpandingTextarea';
 
 interface AdminSyncProps {
   cms: CMSSettings;
+  isSyncing: boolean;
+  pendingSyncCount: number;
   onSaveSync: (syncSettings: CMSSettings['sinkronisasi']) => void;
+  onSyncNow: (overrideSync?: CMSSettings['sinkronisasi']) => Promise<void>;
   onSuccessToast: (msg: string) => void;
 }
 
 export const AdminSync: React.FC<AdminSyncProps> = ({
   cms,
+  isSyncing,
+  pendingSyncCount,
   onSaveSync,
+  onSyncNow,
   onSuccessToast,
 }) => {
   const [form, setForm] = useState<CMSSettings['sinkronisasi']>(cms.sinkronisasi);
   const [connStatus, setConnStatus] = useState<string | null>(null);
   const [isTesting, setIsTesting] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
+
+  useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      terakhirSinkron: cms.sinkronisasi.terakhirSinkron,
+    }));
+  }, [cms.sinkronisasi.terakhirSinkron]);
 
   const isChanged = JSON.stringify(form) !== JSON.stringify(cms.sinkronisasi);
 
+  const scriptTemplate = useMemo(() => getAppsScriptTemplate(form), [form]);
+
   const handleCopyCode = async () => {
     try {
-      await navigator.clipboard.writeText(APPS_SCRIPT_CODE_TEMPLATE);
+      await navigator.clipboard.writeText(scriptTemplate);
       onSuccessToast('Berhasil disalin');
     } catch {
       // fallback
@@ -45,16 +59,11 @@ export const AdminSync: React.FC<AdminSyncProps> = ({
     setConnStatus(ok ? 'Terhubung' : 'Gagal');
   };
 
-  const handleSyncCollection = () => {
-    setIsSyncing(true);
-    setTimeout(() => {
-      setIsSyncing(false);
-      const nowStr = new Date().toLocaleString('id-ID');
-      const updated = { ...form, terakhirSinkron: nowStr };
-      setForm(updated);
-      onSaveSync(updated);
-      onSuccessToast('Berhasil disinkronkan');
-    }, 600);
+  const handleSyncCollection = async () => {
+    if (isChanged) {
+      onSaveSync(form);
+    }
+    await onSyncNow(form);
   };
 
   const handleSave = () => {
@@ -83,7 +92,7 @@ export const AdminSync: React.FC<AdminSyncProps> = ({
         </div>
 
         <AutoExpandingTextarea
-          value={APPS_SCRIPT_CODE_TEMPLATE}
+          value={scriptTemplate}
           onValueChange={() => {}}
           readOnly
           minRows={10}
@@ -143,6 +152,19 @@ export const AdminSync: React.FC<AdminSyncProps> = ({
           </div>
         </div>
 
+        <div>
+          <label className="block text-xs font-medium text-[#F5F1E8] mb-1">
+            Nama Sheet
+          </label>
+          <input
+            type="text"
+            value={form.namaSheet}
+            onChange={(e) => setForm({ ...form, namaSheet: e.target.value })}
+            placeholder="KaryaSiswa"
+            className="w-full h-11 px-3 rounded-lg bg-[#24242E] text-[#F5F1E8] border border-[#34343F] focus:border-[#E8B04A] focus:outline-none text-base"
+          />
+        </div>
+
         <div className="flex items-center gap-4 pt-2">
           <button
             type="button"
@@ -177,13 +199,20 @@ export const AdminSync: React.FC<AdminSyncProps> = ({
       </div>
 
       <div className="bg-[#1A1A22] border border-[#34343F] rounded-xl p-6 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="font-serif text-lg font-bold text-[#F5F1E8]">
               Karya Siswa ({form.namaSheet || 'KaryaSiswa'})
             </h2>
-            <div className="text-xs text-[#B8B2A5] mt-0.5">
-              {form.terakhirSinkron ? `Terakhir: ${form.terakhirSinkron}` : 'Belum pernah sinkron'}
+            <div className="text-xs text-[#B8B2A5] mt-0.5 space-x-2">
+              <span>
+                {form.terakhirSinkron ? `Terakhir: ${form.terakhirSinkron}` : 'Belum pernah sinkron'}
+              </span>
+              {pendingSyncCount > 0 ? (
+                <span className="text-[#E8B04A] font-medium">
+                  &bull; {pendingSyncCount} belum sinkron
+                </span>
+              ) : null}
             </div>
           </div>
 
@@ -191,7 +220,7 @@ export const AdminSync: React.FC<AdminSyncProps> = ({
             type="button"
             disabled={isSyncing}
             onClick={handleSyncCollection}
-            className="h-10 px-5 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors"
+            className="h-10 px-5 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
           >
             {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
           </button>

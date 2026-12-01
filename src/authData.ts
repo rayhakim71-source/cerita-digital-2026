@@ -7,6 +7,12 @@
 
 import { UserRole } from './types';
 import { hashPasswordWithSalt, SALT_ADMIN, SALT_SUPERADMIN } from './security';
+import { getStoredCMS } from './cmsData';
+import {
+  verifyLoginViaAppsScript,
+  changePasswordViaAppsScript,
+  isSyncConfigured,
+} from './syncService';
 
 const STORAGE_KEY_AUTH = 'dsg_session_auth_v1';
 const STORAGE_KEY_PASSWORDS = 'dsg_passwords_hash_v1';
@@ -52,14 +58,46 @@ async function getStoredHashes(): Promise<StoredHashes> {
 }
 
 export async function verifyLoginPassword(password: string): Promise<UserRole | null> {
-  const hashes = await getStoredHashes();
   const testAdminHash = await hashPasswordWithSalt(password, SALT_ADMIN);
+  const testSuperHash = await hashPasswordWithSalt(password, SALT_SUPERADMIN);
+
+  const sync = getStoredCMS().sinkronisasi;
+  if (sync?.urlWebApp?.trim() && navigator.onLine) {
+    const remoteAdmin = await verifyLoginViaAppsScript(sync.urlWebApp, testAdminHash);
+    if (remoteAdmin) {
+      const hashes = await getStoredHashes();
+      hashes.adminHash = testAdminHash;
+      cachedHashes = hashes;
+      try {
+        localStorage.setItem(STORAGE_KEY_PASSWORDS, JSON.stringify(hashes));
+      } catch {
+        // ignore
+      }
+      saveSession(remoteAdmin);
+      return remoteAdmin;
+    }
+
+    const remoteSuper = await verifyLoginViaAppsScript(sync.urlWebApp, testSuperHash);
+    if (remoteSuper) {
+      const hashes = await getStoredHashes();
+      hashes.superadminHash = testSuperHash;
+      cachedHashes = hashes;
+      try {
+        localStorage.setItem(STORAGE_KEY_PASSWORDS, JSON.stringify(hashes));
+      } catch {
+        // ignore
+      }
+      saveSession(remoteSuper);
+      return remoteSuper;
+    }
+  }
+
+  const hashes = await getStoredHashes();
   if (testAdminHash === hashes.adminHash) {
     saveSession('admin');
     return 'admin';
   }
 
-  const testSuperHash = await hashPasswordWithSalt(password, SALT_SUPERADMIN);
   if (testSuperHash === hashes.superadminHash) {
     saveSession('superadmin');
     return 'superadmin';
@@ -124,13 +162,25 @@ export function clearSession(): void {
 export async function updateAdminPassword(oldPass: string, newPass: string): Promise<boolean> {
   const hashes = await getStoredHashes();
   const oldTest = await hashPasswordWithSalt(oldPass, SALT_ADMIN);
+  const sync = getStoredCMS().sinkronisasi;
+
   if (oldTest !== hashes.adminHash) {
-    return false;
+    if (sync?.urlWebApp?.trim() && navigator.onLine) {
+      const remoteOk = await verifyLoginViaAppsScript(sync.urlWebApp, oldTest);
+      if (remoteOk !== 'admin') return false;
+    } else {
+      return false;
+    }
   }
+
   const newHash = await hashPasswordWithSalt(newPass, SALT_ADMIN);
   hashes.adminHash = newHash;
   cachedHashes = hashes;
   localStorage.setItem(STORAGE_KEY_PASSWORDS, JSON.stringify(hashes));
+
+  if (isSyncConfigured(sync) && navigator.onLine) {
+    await changePasswordViaAppsScript(sync.urlWebApp, sync.token, 'admin', newHash);
+  }
   return true;
 }
 
@@ -144,17 +194,32 @@ export async function updateSuperadminPassword(oldPass: string, newPass: string)
   hashes.superadminHash = newHash;
   cachedHashes = hashes;
   localStorage.setItem(STORAGE_KEY_PASSWORDS, JSON.stringify(hashes));
+
+  const sync = getStoredCMS().sinkronisasi;
+  if (isSyncConfigured(sync) && navigator.onLine) {
+    await changePasswordViaAppsScript(sync.urlWebApp, sync.token, 'superadmin', newHash);
+  }
   return true;
 }
 
 export async function forceSetPassword(targetRole: 'admin' | 'superadmin', newPass: string): Promise<boolean> {
   const hashes = await getStoredHashes();
+  const newHash =
+    targetRole === 'admin'
+      ? await hashPasswordWithSalt(newPass, SALT_ADMIN)
+      : await hashPasswordWithSalt(newPass, SALT_SUPERADMIN);
+
   if (targetRole === 'admin') {
-    hashes.adminHash = await hashPasswordWithSalt(newPass, SALT_ADMIN);
+    hashes.adminHash = newHash;
   } else {
-    hashes.superadminHash = await hashPasswordWithSalt(newPass, SALT_SUPERADMIN);
+    hashes.superadminHash = newHash;
   }
   cachedHashes = hashes;
   localStorage.setItem(STORAGE_KEY_PASSWORDS, JSON.stringify(hashes));
+
+  const sync = getStoredCMS().sinkronisasi;
+  if (isSyncConfigured(sync) && navigator.onLine) {
+    await changePasswordViaAppsScript(sync.urlWebApp, sync.token, targetRole, newHash);
+  }
   return true;
 }

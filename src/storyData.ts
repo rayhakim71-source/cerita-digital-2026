@@ -5,11 +5,20 @@
 
 // ATURAN BAKU: lihat designSystem. UI harus selalu minimalis, bersih, dan tanpa teks petunjuk.
 
-import { Story } from './types';
+import { CheckResult, Story, StoryStatus } from './types';
 import { formatDisplayName, extractYouTubeId } from './security';
+import { getEditedStoryIds, getPendingStoryIds } from './syncService';
 
 const STORAGE_KEY_STORIES = 'dsg_stories_data_v2';
-const SPREADSHEET_ID = '1LxUk3nvskNh1RzqJBpQDyxHlVBwTr3icsrkwq5AyWQg';
+const DEFAULT_SPREADSHEET_ID = '1LxUk3nvskNh1RzqJBpQDyxHlVBwTr3icsrkwq5AyWQg';
+
+const VALID_STATUSES: StoryStatus[] = [
+  'Disetujui',
+  'Menunggu',
+  'Ditolak',
+  'Disembunyikan',
+  'Diarsipkan',
+];
 
 export const INITIAL_STORIES: Story[] = [
   {
@@ -69,12 +78,30 @@ export function saveStoredStories(stories: Story[]): void {
   }
 }
 
+function normalizeStatus(rawStatus: string | undefined, izin: 'Ya' | 'Tidak'): StoryStatus {
+  const trimmed = (rawStatus || '').trim() as StoryStatus;
+  if (VALID_STATUSES.includes(trimmed)) {
+    return trimmed;
+  }
+  return izin === 'Ya' ? 'Disetujui' : 'Menunggu';
+}
+
+function normalizeCheckResult(rawCheck: string | undefined, videoId: string): CheckResult {
+  const trimmed = (rawCheck || '').trim() as CheckResult;
+  if (trimmed === 'Tersedia' || trimmed === 'Tidak tersedia' || trimmed === 'Format salah') {
+    return trimmed;
+  }
+  return videoId ? 'Tersedia' : 'Format salah';
+}
+
 /**
- * Fetch live Google Sheets CSV and merge with local state
+ * Fetch live Google Sheets CSV and merge safely without overwriting pending/local edits.
+ * Supports both raw 8-column Form Responses (A-H) and extended 13-column synced sheets (A-M).
  */
-export async function fetchLiveGoogleSheetStories(): Promise<Story[]> {
+export async function fetchLiveGoogleSheetStories(spreadsheetId?: string): Promise<Story[]> {
   try {
-    const csvUrl = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv`;
+    const targetSheetId = (spreadsheetId || DEFAULT_SPREADSHEET_ID).trim();
+    const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(targetSheetId)}/gviz/tq?tqx=out:csv&t=${Date.now()}`;
     const res = await fetch(csvUrl);
     if (!res.ok) return getStoredStories();
     const csvText = await res.text();
@@ -82,63 +109,104 @@ export async function fetchLiveGoogleSheetStories(): Promise<Story[]> {
     if (rows.length <= 1) return getStoredStories();
 
     const existingStories = getStoredStories();
-    const existingMap = new Map(existingStories.map((s) => [s.urlYouTube.trim().toLowerCase(), s]));
+    const pendingSet = new Set(getPendingStoryIds());
+    const editedSet = new Set(getEditedStoryIds());
 
-    const newStories: Story[] = [];
+    const existingById = new Map(existingStories.map((s) => [s.id, s]));
+    const existingByUrl = new Map(
+      existingStories.map((s) => [s.urlYouTube.trim().toLowerCase(), s])
+    );
+
+    const mergedStories: Story[] = [];
+    const seenIds = new Set<string>();
+
     for (let i = 1; i < rows.length; i++) {
       const cols = rows[i];
       if (cols.length < 6) continue;
+
       const timestamp = cols[0] || new Date().toISOString();
       const nama = cols[1] || 'Siswa';
       const kelas = (cols[2] || '8A').trim().toUpperCase();
       const judul = cols[3] || 'Tanpa Judul';
       const deskripsi = cols[4] || '';
-      const urlYouTube = cols[5] || '';
+      const urlYouTube = (cols[5] || '').trim();
       const pesanMoral = cols[6] || '';
-      const izinPublikasi = (cols[7] || 'Ya').trim() as 'Ya' | 'Tidak';
+      const izinPublikasi = ((cols[7] || 'Ya').trim() === 'Tidak' ? 'Tidak' : 'Ya') as 'Ya' | 'Tidak';
 
-      const trimmedUrl = urlYouTube.trim();
-      if (!trimmedUrl) continue;
+      if (!urlYouTube && !cols[3]) continue;
 
-      const videoId = extractYouTubeId(trimmedUrl) || '';
-      const id = `ST-${String(i).padStart(4, '0')}`;
+      const sheetKode = (cols[8] || '').trim();
+      const sheetStatus = (cols[9] || '').trim();
+      const sheetNamaTampil = (cols[10] || '').trim();
+      const sheetCatatanGuru = cols[11] || '';
+      const sheetHasilCek = (cols[12] || '').trim();
 
-      // Check if already exists in local storage
-      const existing = existingMap.get(trimmedUrl.toLowerCase());
+      const fallbackId = `ST-${String(i).padStart(4, '0')}`;
+      const id = sheetKode || fallbackId;
+      const videoId = extractYouTubeId(urlYouTube) || '';
+
+      const existing =
+        (sheetKode ? existingById.get(sheetKode) : undefined) ||
+        existingByUrl.get(urlYouTube.toLowerCase()) ||
+        existingById.get(fallbackId);
+
       if (existing) {
-        newStories.push({
-          ...existing,
-          nama: nama || existing.nama,
-          namaTampil: formatDisplayName(nama || existing.nama),
-          kelas: kelas || existing.kelas,
-          judul: judul || existing.judul,
-          deskripsi: deskripsi || existing.deskripsi,
-          pesanMoral: pesanMoral || existing.pesanMoral,
-          izinPublikasi: izinPublikasi || existing.izinPublikasi,
-        });
+        seenIds.add(existing.id);
+        const hasSheetExtendedCols = Boolean(sheetStatus || sheetKode);
+        const isProtectedLocal = pendingSet.has(existing.id) || (editedSet.has(existing.id) && !hasSheetExtendedCols);
+
+        if (isProtectedLocal) {
+          mergedStories.push(existing);
+        } else {
+          mergedStories.push({
+            ...existing,
+            id: sheetKode || existing.id,
+            timestamp: timestamp || existing.timestamp,
+            nama: nama || existing.nama,
+            namaTampil: sheetNamaTampil || formatDisplayName(nama || existing.nama),
+            kelas: kelas || existing.kelas,
+            judul: judul || existing.judul,
+            deskripsi: deskripsi !== undefined ? deskripsi : existing.deskripsi,
+            urlYouTube: urlYouTube || existing.urlYouTube,
+            videoId: videoId || existing.videoId,
+            pesanMoral: pesanMoral !== undefined ? pesanMoral : existing.pesanMoral,
+            izinPublikasi,
+            status: sheetStatus ? normalizeStatus(sheetStatus, izinPublikasi) : existing.status,
+            catatanGuru: cols.length >= 12 ? sheetCatatanGuru : existing.catatanGuru,
+            hasilCek: sheetHasilCek ? normalizeCheckResult(sheetHasilCek, videoId) : existing.hasilCek,
+          });
+        }
       } else {
-        newStories.push({
+        seenIds.add(id);
+        mergedStories.push({
           id,
           timestamp,
           nama,
-          namaTampil: formatDisplayName(nama),
+          namaTampil: sheetNamaTampil || formatDisplayName(nama),
           kelas,
           judul,
           deskripsi,
-          urlYouTube: trimmedUrl,
+          urlYouTube,
           videoId,
           pesanMoral,
           izinPublikasi,
-          status: izinPublikasi === 'Ya' ? 'Disetujui' : 'Menunggu',
-          catatanGuru: '',
-          hasilCek: videoId ? 'Tersedia' : 'Format salah',
+          status: normalizeStatus(sheetStatus, izinPublikasi),
+          catatanGuru: sheetCatatanGuru,
+          hasilCek: normalizeCheckResult(sheetHasilCek, videoId),
         });
       }
     }
 
-    if (newStories.length > 0) {
-      saveStoredStories(newStories);
-      return newStories;
+    // Preserve any pending local stories that aren't in the sheet yet
+    for (const localStory of existingStories) {
+      if (!seenIds.has(localStory.id) && pendingSet.has(localStory.id)) {
+        mergedStories.push(localStory);
+      }
+    }
+
+    if (mergedStories.length > 0) {
+      saveStoredStories(mergedStories);
+      return mergedStories;
     }
   } catch {
     // fallback to local stored
@@ -146,29 +214,116 @@ export async function fetchLiveGoogleSheetStories(): Promise<Story[]> {
   return getStoredStories();
 }
 
-function parseCSV(text: string): string[][] {
-  const lines = text.split('\n');
-  const result: string[][] = [];
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const row: string[] = [];
-    let inQuotes = false;
-    let currentVal = '';
-    for (let i = 0; i < line.length; i++) {
-      const char = line[i];
-      if (char === '"') {
-        inQuotes = !inQuotes;
-      } else if (char === ',' && !inQuotes) {
-        row.push(currentVal.trim().replace(/^"|"$/g, ''));
-        currentVal = '';
+export function mergeRemoteStoriesWithLocal(
+  remoteStories: Story[],
+  localStories: Story[],
+  isAdminFetch: boolean
+): Story[] {
+  const pendingSet = new Set(getPendingStoryIds());
+
+  if (!isAdminFetch) {
+    // Public fetch only receives approved stories without private fields.
+    // If local browser has pending admin edits, keep local list merged with approved remote items.
+    if (pendingSet.size === 0 && localStories.length === 0) {
+      return remoteStories;
+    }
+    const localMap = new Map(localStories.map((s) => [s.id, s]));
+    const result: Story[] = [];
+    const seen = new Set<string>();
+
+    for (const r of remoteStories) {
+      const localMatch = localMap.get(r.id);
+      if (localMatch && pendingSet.has(localMatch.id)) {
+        result.push(localMatch);
+      } else if (localMatch) {
+        result.push({
+          ...localMatch,
+          ...r,
+          nama: localMatch.nama || r.nama,
+          catatanGuru: localMatch.catatanGuru || r.catatanGuru,
+        });
       } else {
-        currentVal += char;
+        result.push(r);
+      }
+      seen.add(r.id);
+    }
+
+    for (const l of localStories) {
+      if (!seen.has(l.id)) {
+        result.push(l);
       }
     }
-    row.push(currentVal.trim().replace(/^"|"$/g, ''));
-    result.push(row);
+    return result;
   }
-  return result;
+
+  // Admin fetch: remote is authoritative except for unsynced local changes in pendingSet
+  const localMap = new Map(localStories.map((s) => [s.id, s]));
+  const merged: Story[] = [];
+  const seen = new Set<string>();
+
+  for (const remote of remoteStories) {
+    const local = localMap.get(remote.id);
+    if (local && pendingSet.has(local.id)) {
+      merged.push(local);
+    } else {
+      merged.push(remote);
+    }
+    seen.add(remote.id);
+  }
+
+  for (const local of localStories) {
+    if (!seen.has(local.id) && pendingSet.has(local.id)) {
+      merged.push(local);
+    }
+  }
+
+  saveStoredStories(merged);
+  return merged;
+}
+
+function parseCSV(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let currentVal = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    const nextChar = text[i + 1];
+
+    if (char === '"') {
+      if (inQuotes && nextChar === '"') {
+        currentVal += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === ',' && !inQuotes) {
+      row.push(currentVal.trim());
+      currentVal = '';
+    } else if ((char === '\n' || char === '\r') && !inQuotes) {
+      if (char === '\r' && nextChar === '\n') {
+        i++;
+      }
+      row.push(currentVal.trim());
+      if (row.some((cell) => cell !== '')) {
+        rows.push(row);
+      }
+      row = [];
+      currentVal = '';
+    } else {
+      currentVal += char;
+    }
+  }
+
+  if (currentVal.length > 0 || row.length > 0) {
+    row.push(currentVal.trim());
+    if (row.some((cell) => cell !== '')) {
+      rows.push(row);
+    }
+  }
+
+  return rows;
 }
 
 export function getPublicStories(allStories: Story[]): Story[] {

@@ -14,6 +14,10 @@ interface AdminLayoutProps {
   onSelectTab: (tab: string) => void;
   onLogout: () => void;
   onViewPublic: () => void;
+  onSyncNow: () => void;
+  isSyncing: boolean;
+  pendingSyncCount: number;
+  isSyncConnected: boolean;
   children: React.ReactNode;
 }
 
@@ -23,6 +27,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   onSelectTab,
   onLogout,
   onViewPublic,
+  onSyncNow,
+  isSyncing,
+  pendingSyncCount,
+  isSyncConnected,
   children,
 }) => {
   const isSuperadmin = role === 'superadmin';
@@ -45,16 +53,39 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     );
   }
 
+  const syncStatusLabel = isSyncing
+    ? 'Menyinkronkan...'
+    : pendingSyncCount > 0
+    ? `${pendingSyncCount} belum sinkron`
+    : isSyncConnected
+    ? 'Tersinkron'
+    : 'Lokal';
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-      <div className="flex items-center justify-between pb-4 mb-6 border-b border-[#34343F]">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-6 border-b border-[#34343F]">
         <div className="flex items-center gap-3">
           <span className="text-xs uppercase tracking-wider text-[#E8B04A] font-semibold">
             {isSuperadmin ? 'Superadmin' : 'Admin Guru'}
           </span>
+          <span
+            className={`text-xs font-medium ${
+              pendingSyncCount > 0 ? 'text-[#E8B04A]' : 'text-[#B8B2A5]'
+            }`}
+          >
+            {syncStatusLabel}
+          </span>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={onSyncNow}
+            className="h-9 px-3 rounded-lg bg-[#24242E] hover:bg-[#34343F] border border-[#34343F] text-xs font-semibold text-[#E8B04A] transition-colors disabled:opacity-40"
+          >
+            {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'}
+          </button>
           <button
             type="button"
             onClick={onViewPublic}
